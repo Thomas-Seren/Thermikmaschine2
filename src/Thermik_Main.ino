@@ -38,8 +38,8 @@ int fromBottom=fromTop+h;
 const int n_values = w * (zooms[max_zoom-1]) + 1;
 float Temp[n_sensors][n_values];
 float Wind[n_sensors][n_values];
-unsigned short TCol[n_sensors] = { TFT_RED, TFT_MAGENTA, 0xF810, };
-unsigned short WCol[n_sensors] = { TFT_BLUE, TFT_CYAN, 0x86BF, };
+const unsigned short TCol[] = { TFT_RED, TFT_MAGENTA, 0xF810, };
+const unsigned short WCol[] = { TFT_BLUE, TFT_CYAN, 0x451F, };
 
 float Tmax=-99999;
 float Tmin=99999;
@@ -52,7 +52,7 @@ float Tmean = 0;
 float deltaW = 0;
 int counter = 0;
 int lastButton = 0;
-int DisplayTimeout = 30*1000;
+int DisplayTimeout = 120*1000;
 int DisplayDimmertime = 15*1000;
 
 long startedT = 0;
@@ -71,6 +71,7 @@ bool deb2 = 0;
 byte zoomb = max_zoom - 1;
 int zoom;
 byte iSens = n_sensors - 1;
+byte lastSensor = n_sensors;
 // byte brightness[8] = {10, 100, 120, 140, 180, 200, 230, 254 };
 
 
@@ -143,29 +144,34 @@ float getMin(float values[n_values]){
 
 
 void drawSprite() {
-  Tmax = 0;
-  Tmin = 9999;
+  if (Temp[iSens][counter] > Tmax || Temp[iSens][counter] < Tmin || iSens != lastSensor){
+    Tmax = 0;
+    Tmin = 9999;
+    for (int i = 0; i<n_sensors;i++){
+      Tmax = max(Tmax, getMax(Temp[i]));
+      Tmin = min(Tmin, getMin(Temp[i]));
+    }
+
+    Tmean = round((Tmax + Tmin) / 2);
+    deltaT = (max(Tmax - Tmean, Tmean - Tmin) ) ;
+    deltaT = max(deltaT, mindeltaT);
+    // deltaT = pow(2, ceilf(log(deltaT) / log(2.)));
+    deltaT = ceil(deltaT);
+    Tmax = Tmean + deltaT;
+    Tmin = Tmean - deltaT;
+  }
+  if (Wind[iSens][counter] > Wmax || iSens != lastSensor){
+
   Wmax = 2;
   for (int i = 0; i<n_sensors;i++){
-    Tmax = max(Tmax, getMax(Temp[i]));
-    Tmin = min(Tmin, getMin(Temp[i]));
     Wmax = max(Wmax, getMax(Wind[i]));
   }
-
-  Tmean = round((Tmax + Tmin) / 2);
-  deltaT = (max(Tmax - Tmean, Tmean - Tmin) ) ;
-  deltaT = max(deltaT, mindeltaT);
-  // deltaT = pow(2, ceilf(log(deltaT) / log(2.)));
-  deltaT = ceil(deltaT);
-  Tmax = Tmean + deltaT;
-  Tmin = Tmean - deltaT;
-
   Wmax = Wmax*1.05;
   // Wmax = pow(2, ceilf(log(Wmax)/log(2)));
   Wmax = ceil(Wmax);
-
+  }
   sprite.fillSprite(TFT_BLACK);
-
+  lastSensor = iSens;
 
   //------------------------GRAPH-------------------------------
   sprite.setTextColor(TFT_WHITE, TFT_BLACK);
@@ -186,11 +192,6 @@ void drawSprite() {
     x = int(round(w*(1-float(i)/4)));
     sprite.drawString("-" + String((zoom * 15 * i)) + "s", x, h - 30);
 
-  }
-  for (int i = 0; i< n_sensors; i++){
-
-    Graph(Wind[i],0,Wmax, WCol[i], iSens==i);
-    Graph(Temp[i],Tmin,Tmax, TCol[i], iSens==i);
   }
   // Graph(Wind2,0,Wmax, TFT_SKYBLUE, iSens==2);
   // Graph(Temp2,Tmin,Tmax, TFT_MAGENTA, iSens==2);
@@ -237,9 +238,14 @@ void drawSprite() {
   // sprite.drawString("FPS: "+String(fps), 10, 56);
   sprite.setTextColor(TFT_CYAN, TFT_BLACK);
   
-  sprite.drawString(battery, 426, 14);
+  sprite.drawString(battery, xisens, h-20);
   // sprite.drawString("Br", fromLeft-26, 222);
   sprite.unloadFont();
+  for (int i = 0; i< n_sensors; i++){
+
+    Graph(Wind[i],0,Wmax, WCol[i], iSens==i);
+    Graph(Temp[i],Tmin,Tmax, TCol[i], iSens==i);
+  }
   //.......................END OF GRAPH DRAW-------------------------
 
 
@@ -315,11 +321,11 @@ void loop() {
     counter = (counter + 1) % n_values;
     prevMillis = prevMillis + interval;
   batteryVoltage  = ((analogRead(4) * 2 * 3.3 * 10000) / 4096)/10000;
-  battery="BAT:"+String(batteryVoltage,3)+"V";
+  battery=String(batteryVoltage,2)+"V";
   float piseconds = float(millis()) / 1000.0 * 3.14159*2;
   float baseTemp = sin(piseconds/300) * 5 + 20  + sin(piseconds/3600) * 10;
   float baseWind = sin(piseconds/300) * 2 + cos(piseconds/60) * 2 + 4 ;
-  Wind[0][counter] = baseWind + sin(piseconds/30) + 1;
+  Wind[0][counter] = baseWind + sin(piseconds/30) + 1;  
   Wind[1][counter] = baseWind + cos(piseconds/30) * .5 + 1;
   Wind[2][counter] = baseWind * .9 + cos(piseconds/30) * .5 + 1;
 
