@@ -17,7 +17,11 @@ float batteryVoltage;
 #define gray 0x2A0A
 #define lines 0x8C71
 
-bool invert = false;
+#define DEF_U0 3.25
+#define DEF_U1 4.25
+#define DEF_A0 1867
+#define DEF_A1 2517
+
 
 int x, y;
 int n = -1;
@@ -31,7 +35,7 @@ int xTxt = 25;
 const byte xisens = 180;
 const byte xVal = xisens+60;
 const int w = 536;
-const int h = 239;
+const int h = 240;
 const int xlines = int(round(float(w)/float(h) * ylines/4)) * 3;
 const byte max_zoom = 4;
 int brightness = 255;
@@ -40,6 +44,10 @@ int fromBottom=fromTop+h;
 const int n_values = w * (zooms[max_zoom-1]) + 1;
 float Temp[n_sensors][n_values];
 float Wind[n_sensors][n_values];
+const int n_batt[3]={1000,500,100};
+int i_batt[3]={0,0,0};
+float batt_in[3][2000]={};
+float batt_avg[3]={} ;
 const unsigned short TCol[] = { TFT_RED, TFT_MAGENTA, 0xF810, };
 const unsigned short WCol[] = { TFT_BLUE, TFT_CYAN, 0x451F, };
 unsigned short color_FG = TFT_WHITE;
@@ -89,7 +97,6 @@ byte zoomb = 0;
 int zoom;
 byte iSens = 0;
 byte lastSensor = n_sensors;
-// byte brightness[8] = {10, 100, 120, 140, 180, 200, 230, 254 };
 
 
 //......................fps
@@ -101,6 +108,15 @@ float prevMillis;
 float interval=((60.0 * 1000.0 / float(w) ));
 
 void setup() {
+  Serial.begin(115200);
+  delay(1000);
+  float battsetup = V_Batt();
+    for (int j = 0; j<3; j++){
+      batt_avg[j] = battsetup;
+  for (int i = 0; i<n_batt[0]; i++) {
+      batt_in[j][i] = battsetup;
+    }
+  }
   for (int i = 0; i<n_buttons; i++) {
     pinMode(buttons[i], INPUT_PULLUP);
     button_last_state[i] = false;
@@ -111,10 +127,8 @@ void setup() {
     button_long_press[i] = false;
     button_short_release[i] = false;
   }
-  // pinMode(up, INPUT_PULLUP);
-  // pinMode(down, INPUT_PULLUP);
   pinMode(led, OUTPUT);
-  sprite.createSprite(536, 241);
+  sprite.createSprite(w, h);
   sprite.setSwapBytes(1);
   rm67162_init();  // amoled lcd initialization
   lcd_setRotation(3);
@@ -124,13 +138,15 @@ void setup() {
       Wind[j][i] = 0;
     }
   }
-  Serial.begin(115200);
-  // zoomb = 0;
   zoom = zooms[zoomb];
-  // iSens = 0;
-  // drawSprite();
 }
 
+float V_Batt(){ 
+  return ((float(analogRead(4)) - DEF_A0) / (DEF_A1- DEF_A0) * (DEF_U1-DEF_U0) + DEF_U0);
+}
+String BattString(){
+  return String(V_Batt(),2) +"V";
+}
 
 void Graph(float values[n_values], float minV, float maxV, uint32_t color, bool solid) {
   float deltaV = maxV - minV;
@@ -192,11 +208,12 @@ void yScale() {
       Wmax = max(Wmax, Wind[i][counter]);
     }
     if (Tmin < Tminold && Tmax > Tmaxold){
-      if (Tmax-Tmin<2){
-        float Tmean = (Tmax + Tmin)/2;
-        Tmin = Tmean -1;
-        Tmax = Tmean +1 ;
-      }
+      // if (Tmax-Tmin<2){
+      //   float Tmean = (Tmax + Tmin)/2;
+      //   Tmin = Tmean -1;
+      //   Tmax = Tmean +1 ;
+      // }
+
     } else if (Tmin < Tminold){
       Tmax = Tmaxold - Tminold + Tmin;
     } else if (Tmax>Tmaxold){
@@ -204,35 +221,9 @@ void yScale() {
     }
 
   }
-  // delta_T = Tmax - Tmin;
-  // Serial.println(String(Tmin)+" "+  String(Tmax));
 }
 
 void drawSprite() {
-  // if (Temp[iSens][counter] > Tmax) {
-  //   Tmax = Tmax +.1;
-  // }
-  // if (Temp[iSens][counter] < Tmin ){
-  //   for (int i = 0; i<n_sensors;i++){
-  //   }
-  //   Tmin =Tmin-.1;
-
-  //   // Tmean = round((Tmax + Tmin) / 2);
-  //   // deltaT = (max(Tmax - Tmean, Tmean - Tmin) ) ;
-  //   // deltaT = max(deltaT, mindeltaT);
-  //   // // deltaT = pow(2, ceilf(log(T_steps) / log(2.)));
-  //   // deltaT = ceil(deltaT);
-  //   // Tmax = Tmean + deltaT;
-  //   // Tmin = Tmean - deltaT;
-  // }
-  // if (Wind[iSens][counter] > Wmax || iSens != lastSensor){
-
-  // for (int i = 0; i<n_sensors;i++){
-  // }
-  // Wmax = Wmax*1.05;
-  // // Wmax = pow(2, ceilf(log(Wmax)/log(2)));
-  // Wmax = ceil(Wmax);
-  // }
   sprite.fillSprite(color_BG);
 
   //------------------------GRAPH-------------------------------
@@ -244,12 +235,6 @@ void drawSprite() {
     x = int(round(w * (1-float(i) / xlines)));
     sprite.drawLine(x, 0, x, h, lines);
   }
-  // for (int i = 1; i < ylines; i ++) {
-  //   y = int(round(h * (1 - float(i) / ylines)));
-  //   sprite.drawLine(0, y, w, y, lines);
-  //   if (i % 2 == 0)
-  //     sprite.drawString(String((Tmin + i * T_steps/ylines * 2),1)+"°C", xTxt, y);
-  // }
   T_steps = pow(2, ceilf(log( max(mindeltaT, (Tmax - Tmin)/10))/log(2.)));
   float T_lb = T_steps * ceil(Tmin / T_steps);
   float T_ub = T_steps * ceil(Tmax / T_steps);
@@ -269,90 +254,33 @@ void drawSprite() {
   for (int i = 1; i<4; i++) {
     x = int(round(w*(1-float(i)/4)));
     sprite.drawString("-" + String((zoom * 15 * i)) + "s", x, h - 10);
-
   }
-  // Graph(Wind2,0,Wmax, TFT_SKYBLUE, iSens==2);
-  // Graph(Temp2,Tmin,Tmax, TFT_MAGENTA, iSens==2);
-  // Graph(Wind3,0,Wmax, TFT_CYAN, iSens==3);
-  // Graph(Temp3,Tmin,Tmax, TFT_PURPLE, iSens==3);
 
   Tc = Temp[iSens][counter];
   Wc = Wind[iSens][counter];
-  // if (iSens == 1) {
-  // } else if (iSens == 2) {
-  //   Tc = Temp2[counter];
-  //   Wc = Wind2[counter];
-  // } else if (iSens == 3) {
-  //   Tc = Temp3[counter];
-  //   Wc = Wind3[counter];
-  // } 
-
-
-  // sprite.drawString("-" + String(zoom*60) + "s", xTxt, h - 30);
-  // sprite.drawString(String(Tmin,1)+"°C", xTxt, h-10);
-  // sprite.drawString(String(Tmax,1)+"°C", xTxt, 10);
-  // sprite.drawString(String(Wmax,1)+"m/s", xTxt, 30);
-  // sprite.drawLine(fromLeft, fromTop, fromLeft, fromTop + h, TFT_WHITE);
-  // sprite.drawLine(fromLeft, fromTop + h, fromLeft + w, fromTop + h, TFT_WHITE);
-
-  // for (int i = 0; i < n_values-1; i++) {
-  //   // if (values[i] <= 100)
-  //   sprite.drawLine(fromLeft + (i * 1), fromBottom - (values[i]-3.7)/.5*100, fromLeft + ((i + 1) * 1), fromBottom - (values[i + 1]-3.7)/.5*100, TFT_RED);
-  //   sprite.drawLine(fromLeft + (i * 1), fromBottom - (values[i]-3.7)/.5*100 - 1, fromLeft + ((i + 1) * 1), fromBottom - (values[i + 1]-3.7)/.5*100 - 1, TFT_RED);
-  // }
   sprite.drawString(String(Tc,1)+"°C", xVal, 10);
   sprite.drawString(String(Wc,1)+"m/s", xVal, 30);
+  sprite.drawString(BattString(), xisens, h-10);
   
   sprite.unloadFont();
-  // sprite.fillRect(2,194,12,40,0x6924);
   sprite.setTextDatum(0);
   sprite.setTextColor(color_FG, color_BG);
   sprite.drawString(String(iSens+1), xisens, 0, 7);
-  // sprite.setTextColor(rings[3], TFT_BLACK);
-  // sprite.drawString("AMOLED", 298, -2,2);
-
-  // sprite.setTextColor(rings[3], TFT_BLACK);
-  sprite.loadFont(NotoSansMonoSCB20);
-  // sprite.drawString("FPS: "+String(fps), 10, 56);
-  sprite.setTextColor(TFT_CYAN, color_BG);
+  // sprite.setTextColor(color_FG, color_BG);
+  // sprite.drawString(String(analogRead(4)),h/2,w/2);
   
-  sprite.drawString(battery, xisens, h-20);
-  // sprite.drawString("Br", fromLeft-26, 222);
   sprite.unloadFont();
-  // sprite.invertDisplay(invert);
   for (int i = 0; i< n_sensors; i++){
 
     Graph(Wind[i],0,Wmax, WCol[i], iSens==i);
     Graph(Temp[i],Tmin,Tmax, TCol[i], iSens==i);
   }
-  //.......................END OF GRAPH DRAW-------------------------
-
-
-  //-----------------------RINGS----------------------------------------
-  // sprite.setTextColor(TFT_WHITE, gray);
-  // for (int i = 0; i < 4; i++) {
-  //   sprite.fillSmoothRoundRect(fromLeft + (i * 90), fromTop + h + 30, 80, 80, 6, gray, TFT_BLACK);
-  //   sprite.drawSmoothArc(fromLeft + (i * 90) + 40, fromTop + h + 70, 33, 32, 45, 315, 0x21C9, gray);
-  //   sprite.drawSmoothArc(fromLeft + (i * 90) + 40, fromTop + h + 70, 33, 32, 45, map(ringsD[i], 0, 100, 46, 315), rings[i], gray);
-  //   sprite.loadFont(NotoSansBold15);
-  //   sprite.drawString(lbl[i], fromLeft + (i * 90) + 40, fromTop + h + 100);
-  //   sprite.unloadFont();
-  //   sprite.loadFont(NotoSansMonoSCB20);
-  //   sprite.drawString(String(ringsD[i]), fromLeft + (i * 90) + 40, fromTop + h + 70);
-  //   sprite.unloadFont();
-  // }
-
-
-
-  // sprite.pushImage(20, 90, 120, 154, animation[aniFrame]);
-
-//   for(int i=0;i<bright+1;i++)
-//   sprite.fillRect(fromLeft-24,214-(i*7),15,4,rings[2]);
-
-//  if(ledON)
-//   sprite.fillRoundRect(fromLeft-24,0,18,30,4,0x32E9);
-
-  lcd_PushColors(0, 0, 536, 240, (uint16_t*)sprite.getPointer());
+  sprite.loadFont(NotoSansMonoSCB20);
+  sprite.setTextColor(color_FG, color_BG);
+  sprite.drawString(String(batt_avg[0],3),w/2,h/2);
+  
+  sprite.unloadFont();
+  lcd_PushColors(0, 0, w, h, (uint16_t*)sprite.getPointer());
 }
 
 void readButtons(){
@@ -383,7 +311,6 @@ void readButtons(){
   if (brightness > 127){
     if (button_short_release[0]){
         zoomb++;
-        // zoomb == (zoomb + 1) % max_zoom;
         if (zoomb >= max_zoom) zoomb = 0;
         zoom = zooms[zoomb];      
     } else if (button_long_press[0]){
@@ -400,64 +327,38 @@ void readButtons(){
   if (brightness < 1 && (
     // (button_long_release[0] && button_long_press[1]) || 
     (button_long_release[1] && button_long_press[0]))){
-    // invert = not invert;
     unsigned short intermediate_BG = color_BG;
     color_BG = color_FG;
     color_FG = intermediate_BG;
-    Serial.println("Invert: "+String(invert));
     lastButton=millis();
-    // if (invert) {
-    //   color_BG = TFT_WHITE;
-    //   color_FG = TFT_BLACK;
-    // } else {
-    //   color_BG = TFT_BLACK;
-    //   color_FG = TFT_WHITE;
-    // }
   }
-//   if (digitalRead(up) == 1) {
-//     if (deb == 0) {
-//       deb = 1;
-//       // zoomb == (zoomb + 1) % max_zoom;
-//       if (brightness > 127) {
-//         zoomb++;
-//         // zoomb == (zoomb + 1) % max_zoom;
-//         if (zoomb >= max_zoom) zoomb = 0;
-//         zoom = zooms[zoomb];
-//       }
-//       lastButton = millis();
-//       // brightness=255;
-//     }
-//   } else deb = 0;
-
-//   if (digitalRead(down) == 1) {
-//     if (deb2 == 0) {
-//       deb2 = 1;
-//       if (brightness > 127) {
-//       }
-//       lastButton = millis();
-//       // lcd_brightness(200);
-//     }
-//   } else deb2 = 0;
+}
+void hibernate() {
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH,   ESP_PD_OPTION_OFF);
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_OFF);
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_FAST_MEM, ESP_PD_OPTION_OFF);
+    esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL,         ESP_PD_OPTION_OFF);
+    
+    esp_deep_sleep_start();
 }
 
 
 void loop() {
+  float batt_local=analogRead(4); // Testing Voltmeter Calibration
+  batt_local = V_Batt();
+  for (int i = 0; i<3;i++){
+    i_batt[i] = (i_batt[i] + 1) % n_batt[i];
+    batt_avg[i] = batt_avg[i] - batt_in[i][i_batt[i]] / n_batt[i];
+    batt_in[i][i_batt[i]] = batt_local;
+    batt_avg[i] = batt_avg[i] + batt_in[i][i_batt[i]] / n_batt[i];
+
+  }
   readButtons();
-  // if ((millis() - lastButton )>DisplayTimeout) {
-  //   brightness = min(255, max(0,(int(255.0*(1.0-(float(millis()) - lastButton - DisplayTimeout)/DisplayDimmertime)))));
-  //   // lcd_brightness(brightness);
-  //   Serial.println("Dimming");
-  // }
-    brightness = min(255, max(0,(int(255.0*(1.0-(float(millis()) - lastButton - DisplayTimeout)/DisplayDimmertime)))));
-  // 
+  brightness = min(255, max(0,(int(255.0*(1.0-(float(millis()) - lastButton - DisplayTimeout)/DisplayDimmertime)))));
   if (millis()  > interval + prevMillis){
     n++;
-  // Serial.println(String(zoom));
-  // Serial.println(String(interval));
     counter = (counter + 1) % n_values;
     prevMillis = prevMillis + interval;
-  batteryVoltage  = ((analogRead(4) * 2 * 3.3 * 10000) / 4096)/10000;
-  battery=String(batteryVoltage,2)+"V";
   float piseconds = float(millis()) / 1000.0 * 3.14159*2;
   float baseTemp = 20.;
   for (int i=0;i<max_zoom;i++){
@@ -466,16 +367,21 @@ void loop() {
   baseTemp = baseTemp+float(millis())/1000 /120;
     // (piseconds/300) * 5 - 20  + sin(piseconds/3600) * 10 + float(millis())/1000 /60;
   float baseWind = cos(piseconds/60) * 2 + 4 ;
+  // baseTemp = batt_avg/100;
   Wind[0][counter] = baseWind + sin(piseconds/30) + 1;  
   Wind[1][counter] = baseWind + cos(piseconds/30) * .5 + 1;
   Wind[2][counter] = baseWind * .9 + cos(piseconds/30) * .5 + 1;
+  
+  // Temp[0][counter] = baseTemp;// + sin(piseconds/20) * .2;
+  // Temp[1][counter] = float(analogRead(4))/100;//  + cos(piseconds/40) * .1;
+  // Temp[2][counter] = baseTemp ;
+    for (int i = 0; i<3;i++){
+      Temp[i][counter] = batt_avg[i];
+    }
 
-  Temp[0][counter] = baseTemp + sin(piseconds/20) * .2;
-  Temp[1][counter] = baseTemp  + cos(piseconds/40) * .1;
-  Temp[2][counter] = baseTemp ;
   }
-  if (brightness > 0){
     yScale();
+  if (brightness > 0){
     lcd_display_on();
     lcd_brightness(brightness);
     drawSprite();
@@ -483,6 +389,8 @@ void loop() {
   else {
     lcd_display_off();
   }
-
+  if (V_Batt()<3.5) {
+      hibernate();
+  }
   
 }
