@@ -21,10 +21,12 @@ float batteryVoltage;
 #define DEF_U1 4.25
 #define DEF_A0 1867
 #define DEF_A1 2517
+#define DEF_batt_IO 4
 
-#define DEF_U_warning 3.8
-#define DEF_U_low 3.7
+#define DEF_U_warning 4.0
+#define DEF_U_low 3.95
 #define DEF_U_hibernate 3.9
+#define DEF_t_hibernate 120 //min
 
 #define DEF_x_lines 12
 #define DEF_AMOLED_width 536
@@ -38,12 +40,22 @@ float batteryVoltage;
 
 #define DEF_mindeltaT 0.1
 
+#define DEF_n_Batt_average 50
+
+#define debug_flag false
+#define debug_n_values 500
+#define debug_IO_port DEF_batt_IO
+
+float debug_values[debug_n_values] = {};
+float debug_average = 0;
+
 
 int x, y;
 int n = -1;
+unsigned long i_cont = 0;
+unsigned long now = 0;
 
 //graph variables
-int brightness = 255;
 const int zooms[] = {1, 2, 5, 10, 20};
 const int max_zoom = sizeof(zooms) / sizeof(zooms[0]);
 const int n_values = DEF_AMOLED_width * (zooms[max_zoom-1]) + 1;
@@ -53,6 +65,8 @@ float Wind[DEF_n_sensors][n_values];
 // int i_batt[3]={0,0,0};
 // float batt_in[3][2000]={};
 // float batt_avg[3]={} ;
+float batt_avg=0;
+float batt_values[DEF_n_Batt_average] = {};
 const unsigned short TCol[] = { TFT_RED, TFT_MAGENTA, 0xF810, };
 const unsigned short WCol[] = { TFT_BLUE, TFT_CYAN, 0x451F, };
 unsigned short color_FG = TFT_WHITE;
@@ -69,7 +83,9 @@ int counter = 0;
 int lastButton = 0;
 int DisplayTimeout = 120*1000;
 int DisplayDimmertime = 15*1000;
-
+int brightness = 255;
+bool DisplayOn = true;
+bool lastDisplayOn = true;
 
 
 bool rescale = false;
@@ -102,8 +118,12 @@ float xgriddelta = float(DEF_AMOLED_width) / float(DEF_x_lines);
 
 float prevMillis;
 float interval=((60.0 * 1000.0 / float(DEF_AMOLED_width) ));
+unsigned long lastmillis=0;
+unsigned long lastcounter=0;
+byte min_frametime = byte(floor(interval));
 
 void setup() {
+
   Serial.begin(115200);
   delay(1000);
   // float battsetup = V_Batt();
@@ -117,11 +137,21 @@ void setup() {
     pinMode(buttons[i], INPUT_PULLUP);
     button_last_state[i] = false;
     button_state[i] = false;
-    button_press_millis[i] = millis();
-    button_release_millis[i] = millis();
+    button_press_millis[i] = now;
+    button_release_millis[i] = now;
     button_long_release[i] = false;
     button_long_press[i] = false;
     button_short_release[i] = false;
+  }
+  batt_avg = V_Batt();
+  for (int i = 0; i<DEF_n_Batt_average; i++){
+    batt_values[i] = batt_avg;
+  }
+  if (debug_flag) {
+    debug_average = float(analogRead(debug_IO_port));
+    for (int i=0; i<debug_n_values; i++){
+      debug_values[i] = debug_average;
+    }
   }
   pinMode(led, OUTPUT);
   sprite.createSprite(DEF_AMOLED_width, DEF_AMOLED_height);
@@ -138,10 +168,10 @@ void setup() {
 }
 
 float V_Batt(){ 
-  return ((float(analogRead(4)) - DEF_A0) / (DEF_A1- DEF_A0) * (DEF_U1-DEF_U0) + DEF_U0);
+  return ((float(analogRead(DEF_batt_IO)) - DEF_A0) / (DEF_A1- DEF_A0) * (DEF_U1-DEF_U0) + DEF_U0);
 }
 String BattString(){
-  return String(V_Batt(),2) +"V";
+  return String(batt_avg,2) +"V";
 }
 
 void Graph(float values[n_values], float minV, float maxV, uint32_t color, bool solid) {
@@ -253,7 +283,7 @@ void drawSprite() {
       last_y = y-30;
       y = max(y, 7);
       y = min(y, DEF_AMOLED_height-7);
-      sprite.drawString(String((T),1)+"°C  "+String((T-Tmin)/(Tmax-Tmin)*Wmax,1)+"m/s", 0, y);
+      sprite.drawString(String((T),1)+"°C  "+String((T-Tmin)/(Tmax-Tmin)*(Wmax-Wmin)+Wmin,1)+"m/s", 0, y);
       // sprite.drawString(,80, y);
     }
 
@@ -263,20 +293,20 @@ void drawSprite() {
     x = int(round(DEF_AMOLED_width*(1-float(i)/4)));
     sprite.drawString("-" + String((zoom * 15 * i)) + "s", x, DEF_AMOLED_height);
   }
-
-  if (V_Batt() < DEF_U_warning) {
-    sprite.setTextColor(TFT_ORANGE, color_BG);
-
-  } else if (V_Batt() < DEF_U_low) {
-    sprite.setTextColor(TFT_RED, color_BG);
-
-  }
   Tc = Temp[iSens][counter];
   Wc = Wind[iSens][counter];
   // sprite.loadFont(Latin_Hiragana_24);
-  sprite.setTextDatum(TL_DATUM);
-  sprite.drawString(String(iSens+1)+": "+String(Tc,1)+"°C  "+String(Wc,1)+"m/s", DEF_x_Values, 0);
+  sprite.setTextDatum(TC_DATUM);
+  sprite.drawString(String(iSens+1)+": "+String(Tc,1)+"°C  "+String(Wc,1)+"m/s", DEF_AMOLED_width/2, 0);
   sprite.setTextDatum(BC_DATUM);
+
+  if (batt_avg < DEF_U_low) {
+    sprite.setTextColor(TFT_RED, color_BG);
+
+  } else if (batt_avg < DEF_U_warning) {
+    sprite.setTextColor(TFT_ORANGE, color_BG);
+
+  }
   sprite.drawString(BattString(), DEF_x_Sensor, DEF_AMOLED_height);
   
   // sprite.unloadFont();
@@ -289,7 +319,7 @@ void drawSprite() {
   sprite.unloadFont();
   for (int i = 0; i< DEF_n_sensors; i++){
 
-    Graph(Wind[i],0,Wmax, WCol[i], iSens==i);
+    Graph(Wind[i],Wmin,Wmax, WCol[i], iSens==i);
     Graph(Temp[i],Tmin,Tmax, TCol[i], iSens==i);
   }
   // sprite.loadFont(NotoSansMonoSCB20);
@@ -297,6 +327,11 @@ void drawSprite() {
   // sprite.drawString(String(batt_avg[0],3),DEF_AMOLED_width/2,DEF_AMOLED_height/2);
   
   sprite.unloadFont();
+  if (debug_flag){
+    sprite.loadFont(Latin_Hiragana_24);
+    sprite.setTextDatum(CC_DATUM);
+    sprite.drawString(String(debug_average,3),DEF_AMOLED_width/2, DEF_AMOLED_height/2);
+  }
   lcd_PushColors(0, 0, DEF_AMOLED_width, DEF_AMOLED_height, (uint16_t*)sprite.getPointer());
 }
 
@@ -305,17 +340,17 @@ void readButtons(){
     button_state[i] = digitalRead(buttons[i]) == 0;
     if (button_state[i] != button_last_state[i]) {
       if (button_state[i]) {
-        button_press_millis[i] = millis();
+        button_press_millis[i] = now;
       } else {      
-        lastButton = millis();
-        if ((millis() - button_press_millis[i])>1500){
+        lastButton = now;
+        if ((now - button_press_millis[i])>1500){
           button_long_release[i] = true;
         } else {
           button_short_release[i] = true;
         }
       }
     } else {
-      if ((millis() - button_press_millis[i])>1500 && button_state[i]){
+      if ((now - button_press_millis[i])>1500 && button_state[i]){
         button_long_press[i] = true;
       } else {
         button_long_press[i] = false;
@@ -339,7 +374,7 @@ void readButtons(){
 
   }
   if (button_long_press[1]){
-      lastButton = millis() - DisplayDimmertime - DisplayTimeout -1;
+      lastButton = now - DisplayDimmertime - DisplayTimeout -1;
     }
   if (brightness < 1 && (
     // (button_long_release[0] && button_long_press[1]) || 
@@ -347,45 +382,58 @@ void readButtons(){
     unsigned short intermediate_BG = color_BG;
     color_BG = color_FG;
     color_FG = intermediate_BG;
-    lastButton=millis();
+    lastButton=now;
   }
 }
 void hibernate() {
-    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH,   ESP_PD_OPTION_OFF);
-    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_OFF);
-    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_FAST_MEM, ESP_PD_OPTION_OFF);
-    esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL,         ESP_PD_OPTION_OFF);
-    
-    esp_deep_sleep_start();
+  
+  sprite.fillSprite(color_BG);
+
+  sprite.setTextColor(color_FG, color_BG);
+  sprite.loadFont(NotoSansBold15);
+  sprite.setTextDatum(CC_DATUM);
+  sprite.drawString("Going to Sleep",DEF_AMOLED_width/2, DEF_AMOLED_height/2);
+  sprite.unloadFont();
+  lcd_PushColors(0, 0, DEF_AMOLED_width, DEF_AMOLED_height, (uint16_t*)sprite.getPointer());
+  delay(3000);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH,   ESP_PD_OPTION_OFF);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_SLOW_MEM, ESP_PD_OPTION_OFF);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_FAST_MEM, ESP_PD_OPTION_OFF);
+  esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL,         ESP_PD_OPTION_OFF);
+  
+  esp_deep_sleep_start();
+}
+
+void V_Batt_avg(){
+  batt_avg = batt_avg - batt_values[i_cont % DEF_n_Batt_average]/DEF_n_Batt_average;
+  batt_values[i_cont % DEF_n_Batt_average] = V_Batt();
+  batt_avg = batt_avg + batt_values[i_cont % DEF_n_Batt_average]/DEF_n_Batt_average;
 }
 
 
 void loop() {
-  // float batt_local=analogRead(4); // Testing Voltmeter Calibration
-  // batt_local = V_Batt();
-  // for (int i = 0; i<3;i++){
-  //   i_batt[i] = (i_batt[i] + 1) % n_batt[i];
-  //   batt_avg[i] = batt_avg[i] - batt_in[i][i_batt[i]] / n_batt[i];
-  //   batt_in[i][i_batt[i]] = batt_local;
-  //   batt_avg[i] = batt_avg[i] + batt_local / n_batt[i];
-
-  // }
+  now = millis();
+  i_cont++;
+  if ((now-lastmillis) >= 1000){
+    Serial.println(String(1000.0*float(i_cont-lastcounter)/(now-lastmillis))+"fps");
+    lastmillis = now;
+    lastcounter = i_cont;
+  }
+  V_Batt_avg();
   readButtons();
-  brightness = min(255, max(0,(int(255.0*(1.0-(float(millis()) - lastButton - DisplayTimeout)/DisplayDimmertime)))));
-  if (millis()  > interval + prevMillis){
+  brightness = min(255, max(0,(int(255.0*(1.0-(float(now) - lastButton - DisplayTimeout)/DisplayDimmertime)))));
+  if (now  > interval + prevMillis){
     xgridpos = fmod(xgridpos + 1.0/zoom, xgriddelta);
     n++;
     counter = (counter + 1) % n_values;
     prevMillis = prevMillis + interval;
-  float piseconds = float(millis()) / 1000.0 * 3.14159*2;
+  float piseconds = float(now) / 1000.0 * 3.14159*2;
   float baseTemp = 20.;
   for (int i=0;i<max_zoom;i++){
     baseTemp = baseTemp + sin(piseconds/30/zooms[i])*zooms[i]/50;
   }
   baseTemp = baseTemp+sin(piseconds/3600) * 10;
-    // (piseconds/300) * 5 - 20  + sin(piseconds/3600) * 10 + float(millis())/1000 /60;
   float baseWind = -cos(piseconds/1200) * 2 + 2;
-  // baseTemp = batt_avg/100;
   Wind[0][counter] = baseWind - cos(piseconds/30) + 1;  
   Wind[1][counter] = baseWind + cos(piseconds/30) * .5 + 1;
   Wind[2][counter] = baseWind * .9 - cos(piseconds/30) * .5 + 1;
@@ -393,22 +441,35 @@ void loop() {
   Temp[0][counter] = baseTemp + sin(piseconds/20) * .2;
   Temp[1][counter] = baseTemp  + cos(piseconds/40) * .1;
   Temp[2][counter] = baseTemp ;
-    // for (int i = 0; i<3;i++){
-    //   Temp[i][counter] = batt_avg[i];
-    // }
 
   }
+  if (debug_flag){
+    debug_average = debug_average - float(debug_values[i_cont % debug_n_values])/debug_n_values;
+    debug_values[i_cont % debug_n_values] = analogRead(debug_IO_port);
+    debug_average = debug_average + float(debug_values[i_cont % debug_n_values])/debug_n_values;
+    for (int i = 0; i<DEF_n_sensors;i++){
+      Temp[i][counter] = debug_average;
+    }
+  }
     yScale();
+  if (batt_avg<DEF_U_hibernate || (now-lastButton >  (DEF_t_hibernate * 60* 1000))) {
+      hibernate();
+  }
   if (brightness > 0){
+    DisplayOn = true;
     lcd_display_on();
     lcd_brightness(brightness);
     drawSprite();
   }
   else {
-    lcd_display_off();
+    DisplayOn=false;
   }
-  if (V_Batt()<DEF_U_hibernate) {
-      hibernate();
+  if (DisplayOn!=lastDisplayOn){
+    lastDisplayOn=DisplayOn;
+    if (not DisplayOn){
+      lcd_display_off();}
   }
-  
+  // float delayf = min_frametime + now - millis() - float(micros() % 1000) / 1000
+  // float delaymilli = 
+  delay(min_frametime + now - millis());
 }
